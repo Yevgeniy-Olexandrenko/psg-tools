@@ -6,8 +6,8 @@
 #include "ChipSim.h"
 #include "emulation/LR35902Apu.h"
 
-// Simulates the APU of the Game Boy (DMG) on the PSG: the pulses go to the
-// channels A and C, the wave to the channel B, the noise to a free channel.
+// The APU of the Game Boy (DMG) on the PSG. The pulses play in the channels A and
+// C, the wave in B. The noise takes a free channel, or is mixed into the pulses.
 class SimLR35902 : public ChipSim, public LR35902Apu
 {
 public:
@@ -27,22 +27,22 @@ private:
 	struct State;
 	using WaveRam = std::array<uint8_t, 16>;
 
-	// The timbre of a waveform of the wave RAM, chosen once for the waveform: the
-	// notes keep it whatever their pitch.
+	// How the PSG plays a waveform: as a pulse (tone), on the envelope, or on the
+	// envelope gated by the tone (combo). It does not depend on the pitch.
 	enum class Timbre { Pulse, Envelope, Combo };
 	struct WaveForm
 	{
-		int     multiple; // the period of the RAM holds this many periods of the pitch, 0 if flat
+		int     multiple; // the periods of the pitch in the RAM, 0 if flat
 		float   rms;      // AC RMS of the samples, in steps of 4 bits
 		Timbre  timbre;
-		uint8_t duty;     // of the pulse: 0-4 are 3.125-50%
+		uint8_t duty;     // of a pulse: 0-4 are 3.125-50%
 		int     envelope; // 0 saw, 1 triangle
-		int     combo;    // index of the envelope gated by the tone
+		int     combo;    // index in m_combos
 	};
 
-	// The envelope gated by the tone of the same channel. One envelope cycle is the pitch
-	// period and holds the tone periods in a whole number, so the two stay locked once
-	// they start together; the tone starts high or low by chance: a profile for each.
+	// The envelope gated by the tone of the same channel. An envelope cycle is one period
+	// of the pitch and has a whole number of tone periods, so the two stay in phase. The
+	// tone starts high or low by chance: profiles has the harmonics for each case.
 	struct ComboModel
 	{
 		uint8_t shape;
@@ -69,30 +69,30 @@ private:
 private:
 	OutputType m_outputType;
 	uint32_t m_cyclesPerSample; // CPU clocks of an output sample, 16.16 fixed point
-	uint32_t m_cpuCycles;       // the fraction left, 16.16 fixed point
+	uint32_t m_cpuCycles;       // the remainder, 16.16 fixed point
 
-	// the envelope of the destination chip as a saw and as a triangle:
-	// the power shares of its harmonics and its AC RMS (full scale 1)
+	// the PSG envelope as a saw [0] and a triangle [1]: the power shares of
+	// its harmonics and its AC RMS (full scale 1)
 	struct EnvelopeModel { float profile[8]; float rms; } m_envelopes[2];
 	std::vector<ComboModel> m_combos;
-	std::map<WaveRam, WaveForm> m_waveForms; // analyses of the waveforms played
-	bool    m_waveEnvelope;    // the wave played on the envelope in the last frame
-	int     m_waveCombo;       // played in the last frame, -1 if none
-	bool    m_waveSyncing;     // the tone was stopped in the last frame to start with the envelope
+	std::map<WaveRam, WaveForm> m_waveForms; // cache of AnalyzeWave
+	bool    m_waveEnvelope;    // the last frame played the envelope alone
+	int     m_waveCombo;       // the combo of the last frame, -1 if none
+	bool    m_waveSyncing;     // the last frame stopped the tone to sync it with the envelope
 	bool    m_waveRestarted;   // by a trigger since the last frame
 	uint16_t m_waveNote;       // 2048 - the period of the wave at the start of the note
-	int     m_waveNoteAge;     // frames since the tone started with the envelope
+	int     m_waveNoteAge;     // frames since the last sync
 	uint8_t m_waveShape;       // of the envelope in the last frame
 	bool    m_wavePlayed;      // in the last frame
-	int     m_noiseHead;       // frames left of the head of a hit in channel B
+	int     m_noiseHead;       // frames left of a noise hit in channel B
 
-	uint8_t m_noiseChannels; // mask of the channels of the noise in the last frame
+	uint8_t m_noiseChannels; // mask of the noise channels in the last frame
 	int     m_noiseAge;      // frames since the last hit of the noise
 	uint8_t m_noiseVolume;   // volume of the noise in the last frame
 	bool    m_noiseRestarted; // by a trigger since the last frame
 
-	// the PSG noise for the shift of the LFSR, computed when the shift changes
-	uint32_t m_noiseShift;   // CPU clocks of a shift, 0 if not computed
+	// the PSG noise, computed when the shift of the LFSR changes
+	uint32_t m_noiseShift;   // CPU clocks between two shifts, 0 if not computed
 	uint16_t m_noisePeriod;  // of the PSG noise, 1-31
-	float    m_noiseHearing; // gain of the level that keeps the power heard
+	float    m_noiseHearing; // gain that keeps the audible power
 };

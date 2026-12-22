@@ -132,6 +132,14 @@ changes the console window size and lays everything out for the current size.
   `info` (title/artist/...), `play` (frame rate, loop), plus two chip configs. `schip` is the source
   chip as the file describes it; `dchip` is the destination chip the user asked for on the command
   line.
+- `Chip::clock` is any clock in Hz from `Clock::Min` to `Clock::Max` (1-2 MHz); the setter makes any
+  other value `Unknown`. The clock of `schip` is only what the file tells: without a clock in the
+  file it stays `Unknown`, and the periods are not converted. The clock of `dchip` is the playback
+  clock and is always known: `--chip-clock`, else the clock of `schip`, else `Clock::Default` (ZX
+  Spectrum). With a simulator, `schip` is the PSG that it plays on, and `SimFactory` selects its
+  clock by one rule for all source chips: `--chip-clock`, else the clock of the source chip, else
+  half of it (too high) or twice it (too low), else the default. Check that the noise periods of the
+  source chip fit the 5 bits of the AY at this clock.
 - `Frame` holds registers for up to two chips (TurboSound). Each chip has 25 registers: bank A
   `0x00–0x0D` is the standard AY set, bank B `0x10–0x1A` is the AY8930 expanded mode (see
   `Register.h`). A frame tracks both the register data and a per-register "changed" diff. Encoders

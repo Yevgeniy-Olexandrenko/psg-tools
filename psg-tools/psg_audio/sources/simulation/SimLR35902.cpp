@@ -6,26 +6,26 @@ struct SimLR35902::State
 {
 	struct Pulse
 	{
-		uint16_t period; // of the duty steps: (2048 - period) * 4 CPU clocks
+		uint16_t period; // a duty step is (2048 - period) * 4 CPU clocks
 		uint8_t  duty;
 		float    level;
 		bool     enable;
 	}
 	pulse[2];
 
-	uint16_t wave_period;  // of the samples: (2048 - period) * 2 CPU clocks
+	uint16_t wave_period;  // a sample is (2048 - period) * 2 CPU clocks
 	float    wave_rms;     // AC RMS of the output, full scale 1
 	const SimLR35902::WaveForm* wave_form;
 	bool     wave_enable;
 
-	uint32_t noise_shift;    // CPU clocks of a shift of the LFSR
+	uint32_t noise_shift;    // CPU clocks between two shifts of the LFSR
 	float    noise_level;
-	bool     noise_narrow;   // the 7-bit LFSR repeats 127 shifts
-	bool     noise_tone;     // the narrow noise is high enough to play as a tone
+	bool     noise_narrow;   // the 7-bit LFSR
+	bool     noise_tone;     // the narrow noise has an audible pitch
 	bool     noise_enable;
-	uint8_t  noise_channels; // mask of the channels the noise is played in
-	bool     noise_shared;   // mixed in the pulses of the channels
-	float    noise_gain;     // of the volumes of the shared channels
+	uint8_t  noise_channels; // mask of the channels that play the noise
+	bool     noise_shared;   // mixed into the pulses of these channels
+	float    noise_gain;     // for the volumes of these channels
 };
 
 namespace
@@ -33,29 +33,30 @@ namespace
 	// the pulses go to the side channels, the wave to the middle one
 	const int c_pulseChannels[2] = { Frame::Channel::A, Frame::Channel::C };
 
-	// the 7-bit LFSR repeats a sequence of 127 steps
+	// the length of the sequence of the 7-bit LFSR
 	const int c_narrowNoiseSteps = 127;
 
 	const int c_sampleRate = 44100;
 	const double c_pi = 3.14159265358979;
 
-	// frames of the head of a hit played in channel B when a wave note starts with it
-	// and no channel is free: the note waits and starts after it (as on the NES)
+	// A noise hit is the start of a noise sound. If a hit and a wave note start
+	// together and no channel is free, the hit takes channel B for this many frames
+	// and the note waits.
 	const int c_noiseHeadFrames = 2;
 
-	// the level of the noise relative to the other channels, to tune by ear
+	// the gain of the noise, tuned by ear
 	const float c_noiseGainDb = 0.f;
 
-	// Mixed in a pulse, the noise sounds about 3 dB under it, while the Game Boy plays
-	// the noise mostly 10-20 dB under the other channels. So a noise more than this much
-	// quieter than the pulses is not mixed in, its attack too (the NES mixes it in).
+	// Noise mixed into a pulse is only about 3 dB under it, but the Game Boy noise is
+	// mostly 10-20 dB under the other channels. So a noise more than this much under
+	// the pulses does not play, and neither does its attack.
 	const float c_noiseMaskingDb = 6.f;
 	const int c_noiseAttackFrames = 0;
 
-	// the highest frequency heard, for the power of the noise heard
+	// the highest audible frequency
 	const double c_hearingLimit = 20000; // Hz
 
-	// Sine integral Si(x).
+	// the sine integral Si(x)
 	double SineIntegral(double x)
 	{
 		if (x < 16)
@@ -74,9 +75,9 @@ namespace
 		return c_pi / 2 - std::cos(x) / x * (1 - 2 / x2 + 24 / (x2 * x2)) - std::sin(x) / x2 * (1 - 6 / x2 + 120 / (x2 * x2));
 	}
 
-	// The share of the power of random steps at the rate given that is heard. Their
-	// spectrum is sinc^2 with zeros at the multiples of the rate: the share below B
-	// is 2/pi * (Si(2X) - sin^2(X) / X), X = pi * B / rate.
+	// The audible share of the power of a noise with random steps at the rate. Its
+	// spectrum is sinc^2, so the share below the frequency B is
+	// 2/pi * (Si(2X) - sin^2(X) / X), X = pi * B / rate.
 	double HeardShare(double rate)
 	{
 		double x = c_pi * c_hearingLimit / rate;
@@ -84,56 +85,56 @@ namespace
 		return std::min(1.0, 2 / c_pi * (SineIntegral(2 * x) - s * s / x));
 	}
 
-	// the AY8930 duties 0-4: 3.125, 6.25, 12.5, 25 and 50%, the
-	// duties over 50% have the same harmonics as their complements
+	// The AY8930 duty codes 0-4. The codes 5-8 are over 50% and have the same
+	// harmonics as 3-0.
 	const double c_dutyCycles[5] = { 0.03125, 0.0625, 0.125, 0.25, 0.5 };
 	const uint8_t c_squareDuty = 4;
 
-	// The gate of an ultrasonic tone scales the envelope by its duty (the mean output).
-	// The AY8930 duty codes 0-8 have these high steps of 32: the envelope from -30 dB
-	// (code 0) to -0.3 dB (code 8), documents/AY8930.md. The AY and the YM have the 50%
-	// tone only: the envelope at -6 dB, used when the wave is this many decibels quieter.
+	// The envelope has no volume, but an ultrasonic tone in the same channel scales it
+	// by the duty of the tone. The AY8930 duty codes 0-8 are high for this many steps of
+	// 32, from -30 to -0.3 dB (documents/AY8930.md). The AY and the YM have only 50%
+	// (-6 dB): they use it for a wave more than c_halfEnvelopeDb under the envelope.
 	const int c_dutySteps[9] = { 1, 2, 4, 8, 16, 24, 28, 30, 31 };
 	const uint8_t c_envelopeDutyCodes = 9;
 	const float c_halfEnvelopeDb = 3.f;
 
-	// the harmonics compared to choose the timbre of a waveform
+	// the number of harmonics compared to select a timbre
 	const int c_waveHarmonics = 8;
 
-	// The RAM holds 2 or 4 periods of the pitch when the harmonics that are
-	// multiples of 2 or 4 have at least this share of the power.
+	// The RAM has 2 or 4 periods of the pitch if the harmonics that are multiples of
+	// 2 or 4 have at least this share of the power.
 	const double c_waveMultipleShare = 0.9;
 
-	// the analyses of the waveforms kept, to limit the memory
+	// the size of the cache of analyzed waveforms
 	const size_t c_waveFormsMax = 64;
 
-	// on the AY8930 another duty than 50% only when its error is under this part
-	// of the error of the 50% square
+	// AY8930: use a duty other than 50% only if its error is less than this part of
+	// the error of 50%
 	const float c_waveDutyBias = 0.75f;
 
-	// the envelope gated by the tone only when its error is under this part of the
-	// error of the envelope alone: it costs a frame of a stopped tone at each note
+	// Use a combo only if its error is less than this part of the error of the envelope
+	// alone: a combo loses a frame at the start of each note.
 	const float c_waveComboBias = 0.9f;
 
-	// the envelope gated by the tone only when its two starts (the tone high or low)
-	// differ by not more than this many decibels in level
+	// use a combo only if its levels for the two starts of the tone (high or low)
+	// differ by not more than this
 	const float c_comboLevelSpreadDb = 1.5f;
 
-	// a change of the period by more than this part starts a note, as a trigger does
+	// a change of the period by more than this part is a new note, as a trigger is
 	const double c_waveNoteChange = 0.03;
 
-	// a note starts the tone with the envelope again when the last start was at least
-	// this many frames before: fast arpeggios and slides keep the tone running
+	// A new note syncs the tone and the envelope again only this many frames after the
+	// last sync. So fast arpeggios and slides do not stop the tone.
 	const int c_waveSyncFrames = 4;
 
-	// the envelope shapes: a repeated rising saw and a triangle that rises first
+	// the envelope shapes: a rising saw, and a triangle that starts from 0
 	const uint8_t c_sawShape = 0x0C;
 	const uint8_t c_triangleShape = 0x0E;
 
-	// octaves the envelope plays above the wave, to tune by ear
+	// the octaves of the envelope above the wave, tuned by ear
 	const int c_waveEnvelopeOctaves = 0;
 
-	// the harmonic profile model of a pulse of duty d: sin(pi j d)^2 / j^2
+	// the power shares of the harmonics j of a pulse with the duty d: sin(pi j d)^2 / j^2
 	void PulseProfile(double d, double* profile)
 	{
 		double sum = 0;
@@ -145,7 +146,7 @@ namespace
 		for (int j = 0; j < c_waveHarmonics; ++j) profile[j] /= sum;
 	}
 
-	// the distance of two power profiles, compared as the square roots of the shares
+	// the distance of two profiles: the squared differences of the amplitudes
 	double ProfileError(const double* a, const double* b)
 	{
 		double error = 0;
@@ -157,7 +158,7 @@ namespace
 		return error;
 	}
 
-	// the powers of the harmonics 1..count of a period of samples, and its AC RMS
+	// the powers of the harmonics 1..count of one period of n samples, and its AC RMS
 	void Harmonics(const double* x, int n, double* powers, int count, double& rms)
 	{
 		double mean = 0, power = 0;
@@ -241,7 +242,7 @@ void SimLR35902::Reset()
 
 void SimLR35902::Write(int chip, Register reg, uint8_t data)
 {
-	// VGM: the registers 0x00-0x3F are FF10-FF4F
+	// the registers 0x00-0x3F are FF10-FF4F
 	if (chip == 0)
 	{
 		LR35902Apu::Write(NR10 + reg, data);
@@ -274,7 +275,7 @@ void SimLR35902::Convert(Frame& frame)
 		out.enable = (pulse.on && out.level > 0);
 	}
 
-	// the output level shifts the samples right by 0, 1 or 2 bits
+	// the output level 1-3 shifts the samples right by 0-2 bits
 	state.wave_period = m_wave.period;
 	state.wave_form = (m_wave.on && m_wave.level ? AnalyzeWave() : nullptr);
 	if (state.wave_form)
@@ -284,7 +285,7 @@ void SimLR35902::Convert(Frame& frame)
 		state.wave_enable = (state.wave_rms > 0);
 	}
 
-	// with the shift 14 or 15 the LFSR stops, its output does not change
+	// the LFSR stops at the shift 14 and 15
 	state.noise_shift = NoiseShiftCycles();
 	state.noise_level = ChannelLevel(3, m_noise.envelope.volume);
 	state.noise_narrow = m_noise.narrow;
@@ -292,7 +293,7 @@ void SimLR35902::Convert(Frame& frame)
 
 	state.noise_level *= std::pow(10.f, c_noiseGainDb / 20);
 
-	// the PSG noise, but on the AY8930 and for the narrow noise played as a tone
+	// the level for the PSG noise; the AY8930 noise and a tone do not need it
 	state.noise_tone = (state.noise_narrow && PeriodicNoiseAsTone(c_narrowNoiseSteps, state.noise_shift));
 	if (state.noise_enable && m_outputType != OutputType::AY8930Chip && !state.noise_tone)
 	{
@@ -300,7 +301,7 @@ void SimLR35902::Convert(Frame& frame)
 		state.noise_level *= m_noiseHearing;
 	}
 
-	// a hit: the noise starts, gets louder or is triggered again
+	// a noise hit: the noise starts, gets louder or is triggered again
 	uint8_t volume = (state.noise_enable ? m_noise.envelope.volume : 0);
 	bool restarted = (m_noiseRestarted && volume);
 	m_noiseAge = (volume > m_noiseVolume || restarted ? 0 : m_noiseAge + 1);
@@ -321,7 +322,7 @@ void SimLR35902::ConvertToSingleChip(State& state, Frame& frame)
 	uint8_t mixer = 0x3F;
 	uint8_t volumes[3]{};
 
-	// Pulses -> Squares A and C, one chip plays every duty as 50%, of the same power
+	// Pulses -> Squares A and C
 	for (int i = 0; i < 2; ++i)
 	{
 		const auto& pulse = state.pulse[i];
@@ -335,7 +336,7 @@ void SimLR35902::ConvertToSingleChip(State& state, Frame& frame)
 		}
 	}
 
-	// Wave -> Channel B, Noise -> the channels chosen for it
+	// Wave -> Channel B, Noise -> the channels from PlaceNoise
 	ConvertWave(state, frame[0], mixer, volumes, false);
 	ConvertNoise(state, frame[0], mixer, volumes, false);
 
@@ -350,13 +351,13 @@ void SimLR35902::ConvertToDoubleChip(State& state, Frame& frame)
 	uint8_t volumes0[3]{};
 	uint8_t volumes1[3]{};
 
-	// Pulses -> Chip 0 Squares A and C + Chip 1 Squares A and C an octave up
+	// Pulses -> Chip 0 Squares A and C + Chip 1 Squares A and C, an octave up
 	for (int i = 0; i < 2; ++i)
 	{
 		const auto& pulse = state.pulse[i];
 		if (pulse.enable)
 		{
-			// the octave is rounded on its own, not as a half of the rounded period
+			// the octave converts from the source period, not from the rounded one
 			const auto& gains = k_dutyGains[pulse.duty];
 			int chan = c_pulseChannels[i];
 
@@ -391,7 +392,7 @@ void SimLR35902::ConvertToAY8930Chip(State& state, Frame& frame)
 	uint8_t volumes[3]{};
 	if (!frame[0].IsExpMode()) frame[0].SetExpMode();
 
-	// Pulses -> Pulses A and C: the expanded mode tone period is 8 chip clocks
+	// Pulses -> Pulses A and C. The unit of the tone period is 8 clocks here, not 16.
 	for (int i = 0; i < 2; ++i)
 	{
 		const auto& pulse = state.pulse[i];
@@ -405,7 +406,7 @@ void SimLR35902::ConvertToAY8930Chip(State& state, Frame& frame)
 		}
 	}
 
-	// Wave -> Channel B, Noise -> the channels chosen for it
+	// Wave -> Channel B, Noise -> the channels from PlaceNoise
 	ConvertWave(state, frame[0], mixer, volumes, true);
 	ConvertNoise(state, frame[0], mixer, volumes, true);
 
@@ -415,8 +416,8 @@ void SimLR35902::ConvertToAY8930Chip(State& state, Frame& frame)
 
 float SimLR35902::ChannelLevel(int chan, uint8_t volume) const
 {
-	// The DAC is linear. NR51 routes the channel to the left and the right,
-	// NR50 scales each side by 1-8 / 8. One PSG plays the mean of both sides.
+	// The DAC is linear. NR51 routes the channel to the left and the right, NR50 scales
+	// each side by 1/8-8/8. The PSG gets the mean of the two sides.
 	int left  = ((m_routing & (0x10 << chan)) ? 1 + ((m_volumes >> 4) & 0x07) : 0);
 	int right = ((m_routing & (0x01 << chan)) ? 1 + (m_volumes & 0x07) : 0);
 	return (volume / 15.f) * (left + right) / 16.f;
@@ -426,8 +427,7 @@ float SimLR35902::ChannelLevel(int chan, uint8_t volume) const
 
 void SimLR35902::BuildEnvelopeModels()
 {
-	// the envelope steps through the levels of the destination chip: 32 on the
-	// YM2149 and the AY8930, 16 on the AY8910; the triangle goes up and down
+	// the envelope has the levels of the PSG: 16 on the AY8910, else 32
 	int steps = (m_levelsCount * m_levelsStep);
 	double saw[32], triangle[64], powers[c_waveHarmonics], rms;
 	for (int i = 0; i < steps; ++i)
@@ -446,13 +446,13 @@ void SimLR35902::BuildEnvelopeModels()
 		m_envelopes[e].rms = float(rms);
 	}
 
-	// The envelope gated by the tone. The AY8930 does not take part: in the expanded
-	// mode the tone cannot be started at a known step of its duty cycle.
+	// The combos. The AY8930 has none: in the expanded mode the tone does not start
+	// at a known step of its duty cycle.
 	m_combos.clear();
 	if (m_outputType == OutputType::AY8930Chip) return;
 
-	// One envelope cycle is the pitch period: more cycles would make the envelope
-	// period shorter and its rounding would put the notes out of tune.
+	// An envelope cycle is one period of the pitch. With more cycles the envelope
+	// period is shorter, and its rounding puts the notes out of tune.
 	struct Shape { uint8_t shape; bool triangle; bool rises; };
 	const Shape shapeList[] = { { 0x08, false, false }, { 0x0C, false, true }, { 0x0E, true, true }, { 0x0A, true, false } };
 	const int n = 256; // samples of the pitch period
@@ -473,7 +473,7 @@ void SimLR35902::BuildEnvelopeModels()
 					if (shape.triangle && s >= steps) s = 2 * steps - 1 - s; // the 2nd half goes back
 					if (!shape.rises) s = steps - 1 - s;
 
-					// the tone starts high (phase 0) or low (phase 1)
+					// phase 0: the tone starts high, 1: low
 					double v = t * combo.periods + 0.5 * phase; v -= std::floor(v);
 					x[i] = (v < 0.5 ? m_levels[s] : 0);
 				}
@@ -484,9 +484,8 @@ void SimLR35902::BuildEnvelopeModels()
 				levels[phase] = rms;
 			}
 
-			// The two starts must sound equally loud. The tone of a saw passes its low half
-			// at one start and its high half at the other (22 dB apart for one tone period
-			// per cycle); a triangle gives the same level at both, by its symmetry.
+			// The two starts must have about the same level. This refuses a saw with few
+			// tone periods: the tone passes its low half or its high half.
 			if (levels[0] > 0 && levels[1] > 0 && std::abs(Decibels(float(levels[0] / levels[1]))) <= c_comboLevelSpreadDb)
 			{
 				m_combos.push_back(combo);
@@ -513,7 +512,7 @@ const SimLR35902::WaveForm* SimLR35902::AnalyzeWave()
 	for (double p : powers) total += p;
 	if (total > 0)
 	{
-		// the pitch: the harmonics that are multiples of 4 or 2 carry nearly all the power
+		// the number of periods of the pitch in the RAM (see c_waveMultipleShare)
 		form.multiple = 1;
 		for (int m : { 4, 2 })
 		{
@@ -522,7 +521,7 @@ const SimLR35902::WaveForm* SimLR35902::AnalyzeWave()
 			if (share >= c_waveMultipleShare * total) { form.multiple = m; break; }
 		}
 
-		// the power profile of the harmonics of the pitch
+		// the power shares of the harmonics of the pitch
 		double profile[c_waveHarmonics]{}, sum = 0;
 		for (int j = 1; j <= c_waveHarmonics && j * form.multiple <= 16; ++j)
 		{
@@ -530,8 +529,7 @@ const SimLR35902::WaveForm* SimLR35902::AnalyzeWave()
 		}
 		if (sum > 0) for (double& p : profile) p /= sum;
 
-		// A waveform of two levels is a pulse: the tone plays it, on the AY8930 with
-		// the duty of the least error, another one than 50% only when it fits by far.
+		// A waveform of two levels plays as a pulse. The AY8930 takes the best duty.
 		double low = *std::min_element(x, x + 32), high = *std::max_element(x, x + 32);
 		if (std::count(x, x + 32, low) + std::count(x, x + 32, high) == 32)
 		{
@@ -552,7 +550,7 @@ const SimLR35902::WaveForm* SimLR35902::AnalyzeWave()
 		}
 		else
 		{
-			// any other waveform plays on the envelope: the shape of the least error
+			// other waveforms play on the envelope: take the shape with the least error
 			form.timbre = Timbre::Envelope;
 			float envelopeError = 1e9f;
 			for (int e = 0; e < 2; ++e)
@@ -563,7 +561,7 @@ const SimLR35902::WaveForm* SimLR35902::AnalyzeWave()
 				if (error < envelopeError) { form.envelope = e; envelopeError = error; }
 			}
 
-			// or gated by the tone, as it sounds at the worse start of the tone
+			// or on a combo, if it is better also at the worse start of the tone
 			float comboError = c_waveComboBias * envelopeError;
 			for (int c = 0; c < int(m_combos.size()); ++c)
 			{
@@ -579,7 +577,7 @@ const SimLR35902::WaveForm* SimLR35902::AnalyzeWave()
 		}
 	}
 
-	// a tune can stream samples through the RAM: a new waveform in each frame
+	// a tune can stream samples through the RAM, a new waveform in each frame
 	if (m_waveForms.size() >= c_waveFormsMax) m_waveForms.clear();
 	auto& stored = (m_waveForms[ram] = form);
 	return (stored.multiple ? &stored : nullptr);
@@ -591,12 +589,12 @@ void SimLR35902::ConvertWave(const State& state, Frame::Registers& regs, uint8_t
 	bool envelope = false;
 	int combo = -1;
 
-	// the head of a hit takes channel B, the wave waits for it
+	// a noise hit has channel B, the wave waits
 	bool waits = (m_outputType != OutputType::DoubleChip && (state.noise_channels & (1 << chan)));
 	if (state.wave_enable && !waits)
 	{
-		// the samples take (2048 - period) * 2 CPU clocks, 32 of them the period of
-		// the RAM, which holds the given number of periods of the pitch
+		// A sample takes (2048 - period) * 2 CPU clocks. The RAM has 32 samples and
+		// form.multiple periods of the pitch.
 		const WaveForm& form = *state.wave_form;
 		uint32_t clocks = (2048 - state.wave_period);
 
@@ -606,18 +604,17 @@ void SimLR35902::ConvertWave(const State& state, Frame::Registers& regs, uint8_t
 
 		if (form.timbre == Timbre::Combo)
 		{
-			// One envelope cycle is the pitch period and holds the tone periods in a whole
-			// number. In chip clocks a saw cycle is 256 x the envelope period, a triangle
-			// 512 x, a tone cycle 16 x the tone period: no drift between the two.
+			// In PSG clocks a saw cycle is 256 * the envelope period, a triangle cycle
+			// 512 *, a tone cycle 16 * the tone period. The tone period comes from the
+			// rounded envelope period, so the two do not drift.
 			const ComboModel& model = m_combos[form.combo];
 			uint16_t envelopePeriod = std::max(ConvertPeriod(clocks, (model.triangle ? 8 : 4) * form.multiple), uint16_t(1));
 			uint32_t tonePeriod = envelopePeriod * (model.triangle ? 32u : 16u) / model.periods;
 			if (tonePeriod <= 0x0FFF)
 			{
-				// There is no reset of the tone. The tone runs at the period 1 for a frame,
-				// then the tone period and the shape are written together: the tone starts
-				// with the envelope, high or low by chance. This repeats at each note,
-				// unless the notes are too short, as the counters lose the start.
+				// The PSG cannot restart a tone. To sync it with the envelope, run it at
+				// the period 1 for a frame, then write the tone period and the shape
+				// together. The tone then starts high or low by chance.
 				combo = form.combo;
 				bool starts = !m_waveSyncing && (m_waveCombo != combo || (note && m_waveNoteAge >= c_waveSyncFrames));
 				EnableTone(mixer, chan);
@@ -631,23 +628,22 @@ void SimLR35902::ConvertWave(const State& state, Frame::Registers& regs, uint8_t
 			}
 		}
 
-		// the envelope alone, also for a combo too low for the tone period
+		// the envelope alone, also for a combo with a tone period over 12 bits
 		envelope = (form.timbre != Timbre::Pulse && combo < 0);
 		if (envelope)
 		{
-			// a saw cycle takes 256 envelope periods (clocks), a triangle 512
+			// in PSG clocks a saw cycle is 256 * the period, a triangle cycle 512 *
 			uint8_t shape = (form.envelope ? c_triangleShape : c_sawShape);
 			uint32_t divider = ((form.envelope ? 8 : 4) * form.multiple) << c_waveEnvelopeOctaves;
 			Register shapeReg = (expMode ? Register::EB_Shape : Register::E_Shape);
 			Register::Period periodReg = (expMode ? Register::Period::EB : Register::Period::E);
 
-			// The envelope plays at full scale; an ultrasonic tone brings it nearer to the
-			// level of the wave. The timbre stays: the gate only scales the envelope.
+			// an ultrasonic tone brings the envelope to the level of the wave (see c_dutySteps)
 			float levelDb = Decibels(state.wave_rms / m_envelopes[form.envelope].rms);
 			if (expMode)
 			{
-				// the AY8930 mixer outputs nothing with tone and noise off: the tone
-				// lets the envelope through, with the duty that fits the level best
+				// The AY8930 is silent with the tone and the noise off, so it always
+				// needs the tone. Take the duty nearest to the level.
 				uint8_t duty = 0;
 				for (uint8_t code = 1; code < c_envelopeDutyCodes; ++code)
 				{
@@ -664,7 +660,7 @@ void SimLR35902::ConvertWave(const State& state, Frame::Registers& regs, uint8_t
 				regs.Update(Register::t_period[chan], uint16_t(1));
 			}
 
-			// writing the shape restarts the envelope: only when it starts or changes
+			// a write of the shape restarts the envelope, so write it only when needed
 			if (!m_waveEnvelope || shape != m_waveShape) regs.Update(shapeReg, shape);
 			regs.Update(periodReg, ConvertPeriod(clocks, divider));
 			volumes[chan] = regs.emask();
@@ -672,8 +668,8 @@ void SimLR35902::ConvertWave(const State& state, Frame::Registers& regs, uint8_t
 		}
 		else if (form.timbre == Timbre::Pulse)
 		{
-			// a pulse of amplitude V and duty d has the AC RMS V * sqrt(d * (1 - d)),
-			// the expanded mode tone period is 8 chip clocks, the standard one 16
+			// A pulse with the level V and the duty d has the AC RMS V * sqrt(d * (1 - d)).
+			// The unit of the tone period is 8 clocks in the expanded mode, else 16.
 			double d = c_dutyCycles[form.duty];
 			EnableTone(mixer, chan);
 			regs.Update(Register::t_period[chan], ConvertPeriod(clocks * (expMode ? 8 : 4), form.multiple));
@@ -691,7 +687,7 @@ void SimLR35902::ConvertWave(const State& state, Frame::Registers& regs, uint8_t
 
 uint8_t SimLR35902::PulseVolume(const State& state, int index) const
 {
-	// one chip plays every duty as 50%, of the same power
+	// one PSG plays all duties as 50%, with the same power
 	const auto& pulse = state.pulse[index];
 	float level = pulse.level;
 	if (m_outputType == OutputType::SingleChip) level *= k_squareGains[pulse.duty];
@@ -705,8 +701,8 @@ void SimLR35902::UpdateNoisePeriod(uint32_t shift)
 
 	m_noisePeriod = std::max(NoisePeriod(shift), uint16_t(1));
 
-	// The PSG noise is not faster than the period 1: the faster source noise has more
-	// of its power above hearing. Make it quieter by that, never louder.
+	// The source noise can be faster than the PSG noise at the period 1. Then more of
+	// its power is above hearing, so make the PSG noise quieter.
 	double srcRate = double(m_srcClock) / shift;
 	double dstRate = double(m_dstClock) / (16 * m_noisePeriod);
 	m_noiseHearing = float(std::sqrt(std::min(1.0, HeardShare(srcRate) / HeardShare(dstRate))));
@@ -714,8 +710,8 @@ void SimLR35902::UpdateNoisePeriod(uint32_t shift)
 
 void SimLR35902::PlaceNoise(State& state)
 {
-	// As on the NES. The 2nd chip has a channel for the noise. One chip does not
-	// play the narrow noise as a tone, the lower one is a rattle as the usual noise.
+	// One AY or YM does not play a narrow noise with an audible pitch: it has no free
+	// tone for it. A lower one is a rattle and plays as noise.
 	const uint8_t maskB = uint8_t(1 << Frame::Channel::B);
 	bool place = (state.noise_enable && !(m_outputType == OutputType::SingleChip && state.noise_tone));
 
@@ -726,8 +722,7 @@ void SimLR35902::PlaceNoise(State& state)
 		return;
 	}
 
-	// a wave note and a hit start together while no channel is free:
-	// the head of the hit takes channel B, the note waits for it
+	// a wave note and a noise hit start together, see c_noiseHeadFrames
 	bool pulsesOn = (state.pulse[0].enable && state.pulse[1].enable);
 	bool noteStarts = (state.wave_enable && !m_wavePlayed);
 	m_wavePlayed = state.wave_enable;
@@ -737,7 +732,7 @@ void SimLR35902::PlaceNoise(State& state)
 	state.noise_channels = 0;
 	if (place && !state.wave_enable)
 	{
-		// the free middle channel
+		// the wave is silent, channel B is free
 		state.noise_channels = maskB;
 	}
 	else if (place && m_noiseHead > 0)
@@ -747,14 +742,14 @@ void SimLR35902::PlaceNoise(State& state)
 	}
 	else if (place && !pulsesOn)
 	{
-		// the channel of a silent pulse, the same one while both are silent
+		// the channel of a silent pulse; if both are silent, keep the last one
 		uint8_t maskC = uint8_t(1 << c_pulseChannels[1]);
 		bool useC = (state.pulse[0].enable || (!state.pulse[1].enable && m_noiseChannels == maskC));
 		state.noise_channels = (useC ? maskC : uint8_t(1 << c_pulseChannels[0]));
 	}
 	else if (place)
 	{
-		// no free channel: the noise is mixed in the pulses, at the levels they play at
+		// no free channel: mix the noise into the pulses
 		bool expMode = (m_outputType == OutputType::AY8930Chip);
 		float levels[2], duties[2];
 		for (int i = 0; i < 2; ++i)
@@ -773,8 +768,8 @@ void SimLR35902::ConvertNoise(const State& state, Frame::Registers& regs, uint8_
 {
 	if (!state.noise_channels) return;
 
-	// The narrow noise is a buzz: a tone imitates it while its pitch is audible. The
-	// AY8930 makes it with its noise generator, the 2nd chip with a square.
+	// A narrow noise with an audible pitch is a buzz. The AY8930 plays it with its
+	// noise generator, two PSGs with a square of the 2nd one.
 	bool asTone = state.noise_tone;
 	bool square = (asTone && !expMode && m_outputType == OutputType::DoubleChip);
 	float level = state.noise_level;

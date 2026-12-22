@@ -6,12 +6,11 @@
 #include "stream/Chip.h"
 #include "processing/ChipClockRateConvert.h"
 
-// The AY8910 of a VGM or a machine: the writes go to the frame as they are.
-// A player can write a volume many times over a frame, as a sound of its own:
-// a gate of the tone (a pulse of a varying width) or a digital sound. A frame
-// keeps one volume, so the simulator gives the volume of the same loudness:
-// the level of the fundamental of the tone, or the mean level without the tone.
-// Several writes in one update of the player keep the last one.
+// The AY8910 of a VGM or a machine. A frame keeps the last write of a register.
+// The volumes are different: some players write a volume many times in a frame to
+// make a sound, a tone with a gate or a digital sound. Then the frame gets one
+// volume of the same loudness: the level of the fundamental of the gated tone,
+// or the mean level when the tone is off.
 class SimAY8910 : public ChipSim
 {
 public:
@@ -27,14 +26,14 @@ public:
 private:
 	struct Channel
 	{
-		uint32_t phase; // of the tone, in clocks of the chip from its start
-		int  writes;    // of the volume in the frame
-		bool envelope;  // a write in the frame selects the envelope
-		float firstWrite, lastWrite; // clocks from the start of the frame
+		uint32_t phase; // of the tone, clocks from the start of its period
+		int  writes;    // of the volume in this frame
+		bool envelope;  // one of these writes selects the envelope
+		float firstWrite, lastWrite; // the times of these writes, clocks from the start of the frame
 
-		// over the frame: the output at the frequency of the tone (gated
-		// tone x level) and its reference (gated tone at full level),
-		// the sum of the levels and the time (clocks)
+		// The sums over the frame. output: the fundamental of the tone at the
+		// levels written. reference: the same at the full level. levelSum: the
+		// level x clocks. time: the clocks.
 		std::complex<float> output;
 		std::complex<float> reference;
 		float levelSum;
@@ -47,7 +46,7 @@ private:
 	Frame m_frame;
 	ChipDecoder m_decoder;
 	std::unique_ptr<ChipClockRateConvert> m_convert;
-	bool     m_bankB[2]{}; // the AY8930 bank of the reads
+	bool     m_bankB[2]{}; // the AY8930 bank B is selected, for the reads
 	Channel  m_channels[2][3];
-	uint64_t m_clockRest; // of the conversion from samples to clocks
+	uint64_t m_clockRest; // the remainder of the samples to clocks conversion
 };

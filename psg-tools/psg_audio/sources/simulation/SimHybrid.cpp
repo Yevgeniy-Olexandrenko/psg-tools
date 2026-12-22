@@ -42,7 +42,7 @@ void SimHybrid::Simulate(int samples)
 
 void SimHybrid::Convert(Frame& frame)
 {
-	// Find the changes of each simulator chip against its PSG.
+	// += finds the changes against the last frame of the PSG
 	for (int i = 0; i < 2; ++i)
 	{
 		m_sims[i]->Convert(m_frames[i]);

@@ -6,16 +6,16 @@ namespace
 	const int k_sampleRate = 44100;
 	const float k_pi = 3.14159265f;
 
-	// The writes of a volume make a sound of their own when there are at least
-	// this many of them, spread over at least half of the frame.
+	// The writes of a volume are a sound when there are at least this many of
+	// them and they take at least half of the frame.
 	const int k_minSoundWrites = 3;
 
-	// A tone above this frequency is not heard as a tone of the gate:
-	// the volume is the mean level, as for a digital sound.
+	// Above this frequency (Hz) the tone does not count: the frame gets the mean
+	// level, as for a digital sound.
 	const int k_maxToneFrequency = 5000;
 
-	// The integral of the tone (high in the first half of its period)
-	// times exp(-i * angle) from the start of the period up to the angle.
+	// The integral of tone * exp(-i * angle) from the start of a period to the
+	// angle. The tone is 1 in the first half of the period, then 0.
 	std::complex<float> ToneIntegral(float angle)
 	{
 		const std::complex<float> i(0, 1);
@@ -34,8 +34,7 @@ void SimAY8910::ConfigureClock(int srcClock, int dstClock)
 {
 	ChipSim::ConfigureClock(srcClock, dstClock);
 
-	// always process both chips: an unused second chip holds only
-	// zeros, they stay zeros after conversion and are never changed
+	// convert both chips: the registers of an unused one stay zero
 	m_convert.reset(new ChipClockRateConvert(srcClock, dstClock, 2));
 }
 
@@ -88,8 +87,7 @@ void SimAY8910::Write(int chip, Register reg, uint8_t data)
 
 uint8_t SimAY8910::Read(int chip, Register reg)
 {
-	// the register of the selected bank, with the unused bits zero;
-	// the I/O ports (0x0E, 0x0F) and the addresses above give 0xFF
+	// the I/O ports (0x0E, 0x0F) and the higher addresses give 0xFF
 	if (reg > Register::Mode_Bank) return 0xFF;
 	if (reg < Register::Mode_Bank && m_bankB[chip]) reg = Register::BankB_Fst + reg;
 	return m_frame[chip].GetData(reg);
@@ -97,7 +95,7 @@ uint8_t SimAY8910::Read(int chip, Register reg)
 
 void SimAY8910::Simulate(int samples)
 {
-	// the clocks of the chip in the samples, the rest goes to the next time
+	// samples to clocks, the remainder goes to the next call
 	m_clockRest += uint64_t(samples) * m_srcClock;
 	uint32_t clocks = uint32_t(m_clockRest / k_sampleRate);
 	m_clockRest %= k_sampleRate;
@@ -108,13 +106,13 @@ void SimAY8910::Simulate(int samples)
 		const Frame::Registers& regs = m_frame[chip];
 		for (int chan = 0; chan < 3; ++chan)
 		{
-			// a period of the tone is 16 clocks of its period register
+			// a period of the tone is 16 * register clocks
 			Channel& channel = m_channels[chip][chan];
 			uint32_t period = 16 * std::max<uint32_t>(regs.Read(Register::t_period[chan]), 1);
 			float level = VolumeToLevel(regs.GetVolume(chan) & 0x0F);
 			uint32_t start = channel.phase % period;
 
-			// the integral over the angle of the tone, in the units of a period / 2pi
+			// the integral over whole periods and the two parts, in clocks
 			uint64_t end = uint64_t(start) + clocks;
 			float scale = float(period) / (2 * k_pi);
 			std::complex<float> integral = float(end / period) * ToneIntegral(2 * k_pi);
@@ -151,8 +149,8 @@ uint8_t SimAY8910::FrameVolume(int chip, int chan) const
 
 void SimAY8910::Convert(Frame& frame)
 {
-	// The writes of a volume over the frame: the volume of the same loudness.
-	// The frame of the chip keeps the last write, as the reads need it.
+	// Replace the volumes that make a sound, in a copy: m_frame keeps the last
+	// writes, because Read needs them.
 	Frame source = m_frame;
 	for (int chip = 0; chip < 2; ++chip)
 	{
@@ -168,9 +166,8 @@ void SimAY8910::Convert(Frame& frame)
 	}
 	ResetFrame();
 
-	// convert the source clock rate to the closest one supported by chip,
-	// the changes in the converted frame are not reliable, but += takes
-	// only its data and recomputes the changes against the previous frame
+	// Convert the periods to the PSG clock. The change flags of the result are not
+	// valid, but += takes only the data and finds the changes itself.
 	frame += m_convert->Execute(source);
 	m_frame.ResetChanges();
 }

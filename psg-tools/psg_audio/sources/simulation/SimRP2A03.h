@@ -11,7 +11,7 @@ public:
     enum class OutputType
     {
         SingleChip, DoubleChip, AY8930Chip,
-        AY8930DoubleChip // the APU on the 1st AY8930, the DMC on the 2nd one
+        AY8930DoubleChip // the 1st AY8930 plays the APU, the 2nd one the DMC
     };
 
     SimRP2A03();
@@ -59,22 +59,22 @@ private:
     OutputType m_outputType;
     int m_triangleHold;      // frames left to hold the level of a stopped triangle
     bool m_trianglePlayed;      // in the last frame
-    bool m_triangleInterrupted; // by the head of a hit in the last frame
-    int m_noiseHead;            // frames left of the head of a hit in channel B
+    bool m_triangleInterrupted; // by a noise hit in the last frame
+    int m_noiseHead;            // frames left of a noise hit in channel B
 
-    uint8_t m_noiseChannels; // mask of the channels of the noise in the last frame
+    uint8_t m_noiseChannels; // mask of the noise channels in the last frame
     int m_noiseAge;          // frames since the last hit of the noise
     uint8_t m_noiseVolume;   // NES volume of the noise in the last frame
     bool m_noiseRestarted;   // by a write of the length since the last frame
 
     bool m_dmcChip;                 // the 2nd AY8930 plays the DMC
-    int m_dmcDuty[2];               // of its tones in the last frame
-    double m_dmcPitch[2];           // of its tones in the last frame, 0 for none
-    std::vector<uint8_t> m_dmcWave; // levels of the DMC counter of the sample played
-    double m_dmcRate;               // of the levels, Hz
+    int m_dmcDuty[2];               // codes of the duties of its tones in the last frame
+    double m_dmcPitch[2];           // of its tones in the last frame, Hz, 0 for none
+    std::vector<uint8_t> m_dmcWave; // the DMC counter after each bit of the current sample
+    double m_dmcRate;               // bits per second
     bool m_dmcLoop;
     int m_dmcElapsed;               // output samples since the sample started
     int m_frameSamples;             // output samples of a frame
 
-    float m_psgTriangleRms; // of the envelope triangle of the destination chip
+    float m_psgTriangleRms; // AC RMS of the envelope triangle of the PSG
 };

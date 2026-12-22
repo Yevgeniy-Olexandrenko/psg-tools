@@ -24,8 +24,9 @@ namespace
 		}
 	}
 
-	// See SimFactory.h. The chip refuses a clock out of its limits. At half the clock
-	// the even periods convert without rounding, at twice the clock all of them.
+	// The order is in SimFactory.h. Chip::clock becomes Unknown for a clock out of
+	// its limits. Half of the source clock keeps the even periods exact, twice the
+	// clock keeps all of them exact.
 	void SelectClock(const std::vector<Source>& sources, const Chip& dchip, Chip& schip)
 	{
 		schip.clock = dchip.clock;
@@ -53,7 +54,7 @@ namespace
 		}
 	}
 
-	// The output of a simulator on one PSG, or on two when it can use them.
+	// Selects one or two PSGs for the simulator, and adds the 2nd one to schip.
 	void ConfigureOutput(ChipSim& sim, Chip::Model model, bool twoPSGs, Chip::Model secondModel, Chip& schip)
 	{
 		const bool ay8930 = (model == Chip::Model::AY8930);
@@ -92,7 +93,7 @@ std::shared_ptr<ChipSim> SimFactory::Create(const std::vector<Source>& sources, 
 	Chip& schip = stream.schip;
 	if (sources.empty() || sources.size() > 2) return nullptr;
 
-	// two chips need two PSGs
+	// the user selects one PSG, but two chips need two
 	if (sources.size() == 2 && IsSelected(dchip.first.model) && !dchip.second.modelKnown) return nullptr;
 
 	SelectClock(sources, dchip, schip);

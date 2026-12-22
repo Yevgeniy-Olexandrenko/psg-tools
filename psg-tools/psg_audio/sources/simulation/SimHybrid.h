@@ -3,9 +3,8 @@
 #include <memory>
 #include "ChipSim.h"
 
-// Simulates two different chips on two PSGs: the 1st chip on chip 0 of the
-// frame, the 2nd chip on chip 1. Each simulator writes chip 0 of its own
-// frame, as for one PSG.
+// Two different source chips on two PSGs. Each simulator works as for one PSG:
+// it uses chip 0 of its own frame. The result of simulator i goes to chip i.
 class SimHybrid : public ChipSim
 {
 public:
@@ -22,5 +21,5 @@ public:
 
 private:
 	std::shared_ptr<ChipSim> m_sims[2];
-	Frame m_frames[2]; // of the simulators, kept from frame to frame
+	Frame m_frames[2]; // of the simulators; they keep the registers between the frames
 };
