@@ -24,6 +24,23 @@ namespace
 		}
 	}
 
+	// See SimFactory.h. The chip refuses a clock out of its limits. At half the clock
+	// the even periods convert without rounding, at twice the clock all of them.
+	void SelectClock(const std::vector<Source>& sources, const Chip& dchip, Chip& schip)
+	{
+		schip.clock = dchip.clock;
+		for (const Source& source : sources)
+		{
+			if (!schip.clockKnown) schip.clock = Chip::Clock(source.clock);
+		}
+		for (const Source& source : sources)
+		{
+			bool isHigh = (source.clock > int(Chip::Clock::Max));
+			if (!schip.clockKnown) schip.clock = Chip::Clock(isHigh ? (source.clock + 1) / 2 : source.clock * 2);
+		}
+		if (!schip.clockKnown) schip.clock = Chip::Clock::Default;
+	}
+
 	std::shared_ptr<ChipSim> CreateSim(ChipSim::Type type)
 	{
 		switch (type)
@@ -78,20 +95,18 @@ std::shared_ptr<ChipSim> SimFactory::Create(const std::vector<Source>& sources, 
 	// two chips need two PSGs
 	if (sources.size() == 2 && IsSelected(dchip.first.model) && !dchip.second.modelKnown) return nullptr;
 
+	SelectClock(sources, dchip, schip);
+
 	const Source& first = sources[0];
 	if (sources.size() == 1 && (first.type == ChipSim::Type::AY8910 || first.type == ChipSim::Type::SN76489))
 	{
 		auto sim = CreateSim(first.type);
-		int clock = (first.type == ChipSim::Type::SN76489 ? first.clock / 2 : first.clock);
 		schip.first.model = DefaultModel(first);
 		if (first.dual) schip.second.model = DefaultModel(first);
-		// the chip takes the closest clock it supports, the simulator converts to it
-		schip.clockValue = clock;
-		sim->ConfigureClock(first.clock, schip.clockValue);
+		sim->ConfigureClock(first.clock, int(schip.clock));
 		return sim;
 	}
 
-	schip.clock = (dchip.clockKnown ? dchip.clock : Chip::Clock::F1773400);
 	schip.output = (dchip.outputKnown ? dchip.output : Chip::Output::Mono);
 
 	if (sources.size() == 1)
@@ -102,7 +117,7 @@ std::shared_ptr<ChipSim> SimFactory::Create(const std::vector<Source>& sources, 
 		Chip::Model model = (IsSelected(dchip.first.model) ? Chip::Model(dchip.first.model) : DefaultModel(sources[0]));
 		schip.first.model = model;
 		ConfigureOutput(*sim, model, dchip.count == 2, dchip.second.model, schip);
-		sim->ConfigureClock(sources[0].clock, schip.clockValue);
+		sim->ConfigureClock(sources[0].clock, int(schip.clock));
 		return sim;
 	}
 
@@ -118,7 +133,7 @@ std::shared_ptr<ChipSim> SimFactory::Create(const std::vector<Source>& sources, 
 		else schip.first.model = model;
 
 		ConfigureOutput(*sims[psg], model, false, Chip::Model::Unknown, schip);
-		sims[psg]->ConfigureClock(sources[psg].clock, schip.clockValue);
+		sims[psg]->ConfigureClock(sources[psg].clock, int(schip.clock));
 	}
 	return std::make_shared<SimHybrid>(sims[0], sims[1]);
 }

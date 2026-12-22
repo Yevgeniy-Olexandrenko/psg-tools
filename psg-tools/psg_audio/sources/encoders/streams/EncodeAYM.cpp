@@ -111,7 +111,7 @@ bool EncodeAYM::Open(const Stream& stream)
             header.formatVer  = 1;
             header.encProfile = s_profile;
             header.chipCount  = m_chips;
-            header.chipFreq   = uint32_t(stream.dchip.clockValue);
+            header.chipFreq   = uint32_t(stream.dchip.clock);
             header.chipOutput = output;
             header.frameRate  = uint16_t(RoundFrameRate(stream.play.frameRate));
             header.frameCount = uint32_t(m_framesCount);

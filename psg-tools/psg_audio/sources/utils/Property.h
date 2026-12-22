@@ -1,5 +1,12 @@
 #pragma once
 #include <functional>
+#include <type_traits>
+#include <utility>
+
+// Properties in the style of C#: they read and write as a plain member of type T,
+// through a getter and a setter. These refer to a member (or 'this') of the owner,
+// so a property is never copied: the owner defines its own copy constructor, and
+// an assignment between properties passes the value.
 
 template <typename T>
 class Property
@@ -8,7 +15,7 @@ public:
     using Getter = std::function<T()>;
     using Setter = std::function<void(const T&)>;
 
-    Property(T& value)
+    explicit Property(T& value)
         : m_getter([&value]() { return value; })
         , m_setter([&value](const T& val) { value = val; })
     {}
@@ -29,13 +36,17 @@ public:
     {}
 
     Property(const Property& other) = delete;
-    Property(Property&& other) noexcept = delete;
 
     Property& operator=(const Property& other) { m_setter(other); return *this; }
-    Property& operator=(Property&& other) noexcept { m_setter(std::move(other)); return *this; }
     Property& operator=(const T& value) { m_setter(value); return *this; }
-    Property& operator=(T&& value) noexcept { m_setter(std::move(value)); return *this; }
+
     operator T() const { return m_getter(); }
+
+    // An enum class also casts to a number, but only explicitly: int(property).
+    // Not to bool: 'if (property)' must not compile.
+    template <typename N, typename = std::enable_if_t<
+        std::is_enum_v<T> && std::is_arithmetic_v<N> && !std::is_same_v<N, bool>>>
+    explicit operator N() const { return static_cast<N>(m_getter()); }
 
 private:
     Getter m_getter;
@@ -48,20 +59,23 @@ class ReadOnlyProperty
 public:
     using Getter = typename Property<T>::Getter;
 
-    ReadOnlyProperty(T& value)
+    explicit ReadOnlyProperty(T& value)
         : m_getter([&value]() { return value; })
     {}
 
-    ReadOnlyProperty(Getter getter)
+    explicit ReadOnlyProperty(Getter getter)
         : m_getter(std::move(getter))
     {}
 
     ReadOnlyProperty(const ReadOnlyProperty& other) = delete;
-    ReadOnlyProperty(ReadOnlyProperty&& other) noexcept = delete;
     ReadOnlyProperty& operator=(const ReadOnlyProperty& other) = delete;
-    ReadOnlyProperty& operator=(ReadOnlyProperty&& other) noexcept = delete;
 
     operator T() const { return m_getter(); }
+
+    // see Property
+    template <typename N, typename = std::enable_if_t<
+        std::is_enum_v<T> && std::is_arithmetic_v<N> && !std::is_same_v<N, bool>>>
+    explicit operator N() const { return static_cast<N>(m_getter()); }
 
 private:
     Getter m_getter;
@@ -73,25 +87,19 @@ class WriteOnlyProperty
 public:
     using Setter = typename Property<T>::Setter;
 
-    WriteOnlyProperty(T& value)
+    explicit WriteOnlyProperty(T& value)
         : m_setter([&value](const T& val) { value = val; })
     {}
 
-    WriteOnlyProperty(Setter setter)
+    explicit WriteOnlyProperty(Setter setter)
         : m_setter(std::move(setter))
     {}
 
     WriteOnlyProperty(const WriteOnlyProperty& other) = delete;
-    WriteOnlyProperty(WriteOnlyProperty&& other) noexcept = delete;
     WriteOnlyProperty& operator=(const WriteOnlyProperty& other) = delete;
-    WriteOnlyProperty& operator=(WriteOnlyProperty&& other) noexcept = delete;
 
-    WriteOnlyProperty& operator=(const Property<T>& other) { m_setter(other); return *this; }
-    WriteOnlyProperty& operator=(Property<T>&& other) noexcept { m_setter(std::move(other)); return *this; }
-    WriteOnlyProperty& operator=(const ReadOnlyProperty<T>& other) { m_setter(other); return *this; }
-    WriteOnlyProperty& operator=(ReadOnlyProperty<T>&& other) noexcept { m_setter(std::move(other)); return *this; }
+    // takes the other properties too: they convert to T
     WriteOnlyProperty& operator=(const T& value) { m_setter(value); return *this; }
-    WriteOnlyProperty& operator=(T&& value) noexcept { m_setter(std::move(value)); return *this; }
 
 private:
     Setter m_setter;

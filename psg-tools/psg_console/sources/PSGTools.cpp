@@ -183,8 +183,7 @@ int main(int argc, char* argv[])
     }
     if (auto optional = program.present<float>("chip-clock"))
     {
-        auto clockRate = int(1e6f * optional.value());
-        chip.clockValue = clockRate;
+        chip.clock = Chip::Clock(std::lround(1e6 * optional.value()));
     }
     if (auto optional = program.present<std::vector<std::string>>("chip-output"))
     {

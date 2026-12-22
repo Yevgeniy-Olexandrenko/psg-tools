@@ -34,9 +34,9 @@ void PCMOutput::PCMInit(Chip& dchip)
 	{
 		switch (dchip.model(chip))
 		{
-		case Chip::Model::YM2149: m_psg[chip].reset(new ChipYM2149(dchip.clockValue, k_PCMSampleRate)); break;
-		case Chip::Model::AY8930: m_psg[chip].reset(new ChipAY8930(dchip.clockValue, k_PCMSampleRate)); break;
-		default:                  m_psg[chip].reset(new ChipAY8910(dchip.clockValue, k_PCMSampleRate)); break;
+		case Chip::Model::YM2149: m_psg[chip].reset(new ChipYM2149(int(dchip.clock), k_PCMSampleRate)); break;
+		case Chip::Model::AY8930: m_psg[chip].reset(new ChipAY8930(int(dchip.clock), k_PCMSampleRate)); break;
+		default:                  m_psg[chip].reset(new ChipAY8910(int(dchip.clock), k_PCMSampleRate)); break;
 		}
 		m_psg[chip]->Reset();
 	}

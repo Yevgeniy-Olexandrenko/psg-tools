@@ -1,30 +1,15 @@
 #include <sstream>
-#include <iterator>
 #include "Chip.h"
-
-namespace
-{
-	const int k_clocks[] =
-	{
-		0,       // unknown
-		1000000, // Amstrad CPC, Oric
-		1750000, // Pentagon and other ZX Spectrum clones
-		1773400, // ZX Spectrum 128/+2/+3
-		1789773, // MSX (3.579545 MHz / 2), also NES CPU clock
-		2000000, // Atari ST
-	};
-}
 
 Chip::Chip()
 	: m_clock(Clock::Unknown)
 	, m_output(Output::Unknown)
 	, m_stereo(Stereo::Unknown)
 	, count([this]() { return (second.modelKnown ? 2 : 1); })
-	, clock(m_clock)
-	, clockValue([this]() { return this->GetClockValue(); }, [this](const int& val) { this->SetClockValue(val); })
+	, clock(m_clock, [this](const Clock& val) { m_clock = (val < Clock::Min || val > Clock::Max ? Clock::Unknown : val); })
 	, output(m_output)
 	, stereo(m_stereo)
-	, clockKnown([this]()  { return (m_clock  != Clock::Unknown);  })
+	, clockKnown ([this]() { return (m_clock  != Clock ::Unknown); })
 	, outputKnown([this]() { return (m_output != Output::Unknown); })
 	, stereoKnown([this]() { return (m_stereo != Stereo::Unknown); })
 {
@@ -109,7 +94,7 @@ std::string Chip::toString() const
 
 	if (clockKnown)
 	{
-		stream << double(clockValue) / 1000000 << " MHz" << ' ';
+		stream << double(clock) / 1000000 << " MHz" << ' ';
 	}
 
 	if (outputKnown)
@@ -137,26 +122,6 @@ std::string Chip::toString() const
 	}
 
 	return stream.str();
-}
-
-void Chip::SetClockValue(const int& val)
-{
-	auto dist = [&](int i)
-	{
-		return std::abs(val - k_clocks[i]);
-	};
-
-	int f = 0;
-	for (int i = 1; i < int(std::size(k_clocks)); ++i)
-	{
-		if (dist(i) < dist(f)) f = i;
-	}
-	m_clock = Clock(f);
-}
-
-int Chip::GetClockValue() const
-{
-	return k_clocks[size_t(m_clock)];
 }
 
 void ChipEncoder::Init(const Chip& chip)

@@ -23,7 +23,7 @@ bool EncodeRSF::Open(const Stream& stream)
             header.m_dataOffset = uint16_t(dataOffset);
             header.m_frameCount = uint32_t(m_framesCount);
             header.m_loopFrame = m_loopFrameId;
-            header.m_chipFreq = stream.dchip.clockValue;
+            header.m_chipFreq = uint32_t(stream.dchip.clock);
             m_output.write((char*)&header, sizeof(header));
 
             m_output << (std::string)stream.info.title << char(0);

@@ -11,8 +11,8 @@ namespace
 	const uint32_t k_cpuClock   = k_frameTacts * k_frameRate;
 
 	// the clocks of the AY: ZX Spectrum 128, Amstrad CPC
-	const int k_zxChipClock  = 1773400;
-	const int k_cpcChipClock = 1000000;
+	const int k_zxChipClock  = int(Chip::Clock::F1773400);
+	const int k_cpcChipClock = int(Chip::Clock::F1000000);
 
 	// The code at address 0 (as the format describes): DI; CALL init; then each frame
 	// IM 2; EI; HALT; JR (the song sets its own interrupt handler), or

@@ -61,7 +61,7 @@ void EncodeVTX::Close(const Stream& stream)
 		m_output << (stream.dchip.first.model == Chip::Model::YM2149 ? "ym" : "ay");
 		m_output << stereo;
 		PutU16(m_output, loop <= 0xFFFF ? loop : 0);
-		PutU32(m_output, uint32_t(stream.dchip.clockValue));
+		PutU32(m_output, uint32_t(stream.dchip.clock));
 		m_output << uint8_t(RoundFrameRate(stream.play.frameRate));
 		PutU16(m_output, 0); // year
 		PutU32(m_output, uint32_t(data.size()));

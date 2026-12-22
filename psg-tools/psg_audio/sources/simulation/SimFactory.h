@@ -9,17 +9,19 @@
 // simulators and sets the source chips of the stream (stream.schip) from the
 // chips the user selects (stream.dchip).
 //
+// The clock of the PSGs, for any source chips: the one the user selects, else
+// the clock of a source chip when it is in the limits of Chip::Clock, else half
+// or twice that clock when this is in the limits, else Chip::Clock::Default.
+//
 // A single AY8910 or SN76489 plays as it is, the processing converts it to
-// the chips the user selects: the PSG has the model and the clock of the
-// AY8910, or the AY8910 at half the clock of the SN76489 (the SN76489 divides
-// the clock by 32, the AY by 16, so the periods stay the same). A dual chip of
-// the file takes two PSGs.
+// the model the user selects: the PSG has the model of the AY8910, or it is an
+// AY8910 for the SN76489. A dual chip of the file takes two PSGs.
 //
 // A single chip of NES or Game Boy plays on the 1st PSG; its simulator takes
 // two PSGs when the user selects two. Two different chips play on two PSGs,
-// one on each (SimHybrid). These PSGs take the model, the clock and the output
-// the user selects, else: YM2149 for the chips of NES and Game Boy, AY8910 for
-// the SN76489, the model from the file for an AY8910; 1.7734 MHz; mono.
+// one on each (SimHybrid). These PSGs take the model and the output the user
+// selects, else: YM2149 for the chips of NES and Game Boy, AY8910 for the
+// SN76489, the model from the file for an AY8910; mono.
 namespace SimFactory
 {
 	struct Source

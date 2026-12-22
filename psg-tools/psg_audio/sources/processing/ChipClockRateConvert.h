@@ -16,12 +16,12 @@ public:
     {
         if (srcChip.clockKnown && dstChip.clockKnown)
         {
-            m_srcClock = srcChip.clockValue;
-            m_dstClock = dstChip.clockValue;
+            m_srcClock = uint32_t(srcChip.clock);
+            m_dstClock = uint32_t(dstChip.clock);
         }
     }
 
-    // for exact clock rates that are not in the list of chip clocks
+    // for SimAY8910: its source clock can be out of the limits of Chip::Clock
     ChipClockRateConvert(uint32_t srcClock, uint32_t dstClock, int count)
         : m_srcClock(srcClock)
         , m_dstClock(dstClock)

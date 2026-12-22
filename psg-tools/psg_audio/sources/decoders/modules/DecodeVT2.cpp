@@ -260,8 +260,7 @@ bool DecodeVT2::Open(Stream& stream)
 					VT2::Module& module = m_vt2.modules[0];
 					stream.info.title = module.title;
 					stream.info.artist = module.author;
-					if (module.chipFreq)
-						stream.schip.clockValue = module.chipFreq;
+					stream.schip.clock = Chip::Clock(module.chipFreq);
 					if (m_isTS)
 						stream.schip.second.model = stream.schip.first.model;
 					if (module.intFreq)

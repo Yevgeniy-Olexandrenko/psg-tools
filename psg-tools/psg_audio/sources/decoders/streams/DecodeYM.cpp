@@ -89,7 +89,7 @@ bool DecodeYM::Open(Stream& stream)
         m_interleaved = ((GetU32(ym5->songAttr) & 1) != 0);
         if (!m_frames || m_frames > (m_data.size() - m_offset) / 16) return false;
 
-        stream.schip.clockValue = GetU32(ym5->chipFreq);
+        stream.schip.clock = Chip::Clock(GetU32(ym5->chipFreq));
         stream.play.frameRate = GetU16(ym5->playFreq);
         stream.info.title = title;
         stream.info.artist = author;

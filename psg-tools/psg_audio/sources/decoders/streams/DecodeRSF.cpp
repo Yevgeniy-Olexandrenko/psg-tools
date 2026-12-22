@@ -27,7 +27,7 @@ bool DecodeRSF::Open(Stream& stream)
                 stream.info.comment = comment;
 
                 stream.play.frameRate = header.m_frameRate;
-                stream.schip.clockValue = header.m_chipFreq;
+                stream.schip.clock = Chip::Clock(header.m_chipFreq);
                 m_loop = header.m_loopFrame;
 
                 m_skip = 0;

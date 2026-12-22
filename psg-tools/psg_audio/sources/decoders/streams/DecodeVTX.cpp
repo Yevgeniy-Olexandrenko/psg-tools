@@ -31,7 +31,7 @@ bool DecodeVTX::Open(Stream& stream)
 			if (chipType != Chip::Model::Unknown)
 			{
 				stream.schip.first.model = chipType;
-				stream.schip.clockValue = hdr.chipFreq;
+				stream.schip.clock = Chip::Clock(hdr.chipFreq);
 				stream.play.frameRate = hdr.frameFreq;
 
 				if (hdr.stereo == Stereo::MONO)

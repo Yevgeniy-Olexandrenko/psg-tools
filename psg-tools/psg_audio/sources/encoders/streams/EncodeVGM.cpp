@@ -131,7 +131,7 @@ void EncodeVGM::Close(const Stream& stream)
 	uint8_t flags = c_flagLegacyOutput;
 	if (stream.dchip.output == Chip::Output::Stereo) flags |= c_flagStereoABC;
 
-	uint32_t clock = uint32_t(stream.dchip.clockValue);
+	uint32_t clock = uint32_t(stream.dchip.clock);
 	if (m_chips == 2) clock |= 0x40000000;
 
 	std::vector<uint8_t> file(c_headerSize, 0);
